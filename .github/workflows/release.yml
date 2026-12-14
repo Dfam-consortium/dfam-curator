@@ -45,7 +45,7 @@ jobs:
              target/${{ matrix.target }}/release/update-cache \
              target/${{ matrix.target }}/release/te-composer \
              "${STAGING}/bin/"
-          cp README.md Dfam_Seeds.md LICENSE "${STAGING}/"
+          cp README.md Dfam_Seeds.md CHANGELOG.md LICENSE "${STAGING}/"
           cp -r examples "${STAGING}/"
           tar czf "${ARCHIVE}" "${STAGING}"
           echo "ARCHIVE=${ARCHIVE}" >> "${GITHUB_ENV}"

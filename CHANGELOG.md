@@ -3,6 +3,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## 0.6.12 - 2026-12-14
+### Changed
+- Bumped to dfam-lib 0.3.0 (rmblast-lib 3.2.0) and RepeatAfterMe
+  (ram-core) 1.0.2. rmblast 3.1.0 fixed several disagreements with NCBI
+  (minus-strand hits on queries of 2 Mb or more, `mask_level` rounding,
+  '-' in a sequence now read as N, zero-score hits at a minimum score of 0),
+  so `--backend rmblast` results can differ slightly from 0.6.11
+
 ## 0.6.11 - 2026-11-4
 ### Changed
 - Bumped to dfam-lib 0.2.5
