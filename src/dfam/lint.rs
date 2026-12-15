@@ -1199,12 +1199,6 @@ fn check_ref_blocks(r: &RawDfamRecord, d: &mut Vec<Diagnostic>) {
     let has_rm = r.gf_has("RM");
     let has_rd = r.gf_has("RD");
 
-    if has_rn && !has_rm && !has_rd {
-        d.push(warn(
-            "ref_block_incomplete",
-            "RN is present but neither RM (PubMed ID) nor RD (DOI) found; at least one is required",
-        ));
-    }
     if (has_rm || has_rd) && !has_rn {
         d.push(err("ref_block_incomplete", "RM/RD is present but no RN (reference number) found"));
     }
@@ -1225,6 +1219,7 @@ fn check_ref_blocks(r: &RawDfamRecord, d: &mut Vec<Diagnostic>) {
                 break;
             }
         }
+        check_each_ref_block(r, d);
     }
 
     // Validate RD format: must be a bare DOI (10.xxx/...) or a doi.org URL.
@@ -1244,6 +1239,65 @@ fn check_ref_blocks(r: &RawDfamRecord, d: &mut Vec<Diagnostic>) {
                     raw
                 ),
             ));
+        }
+    }
+}
+
+/// Checks each reference block (an `RN` line and the reference lines after it,
+/// up to the next `RN`) on its own.  A record-level check cannot see a DOI or
+/// PubMed ID that has drifted out of its block: `stk edit` before 0.6.13 left
+/// every `RD` after the last reference, which emptied `RN [1]` or put two `RD`
+/// lines under the last `RN`, and the Dfam load refuses both.
+fn check_each_ref_block(r: &RawDfamRecord, d: &mut Vec<Diagnostic>) {
+    const BLOCK_TAGS: &[&str] = &["RM", "RD", "RT", "RA", "RL"];
+
+    // (RN value, tags of the lines in its block)
+    let mut blocks: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (tag, value) in &r.gf {
+        if tag == "RN" {
+            blocks.push((value.trim(), Vec::new()));
+        } else if BLOCK_TAGS.contains(&tag.as_str()) {
+            // Lines before the first RN are reported by ref_block_order.
+            if let Some((_, tags)) = blocks.last_mut() {
+                tags.push(tag.as_str());
+            }
+        }
+    }
+
+    for (rn, tags) in &blocks {
+        if tags.is_empty() {
+            d.push(err(
+                "ref_block_empty",
+                format!(
+                    "reference {} has no RM, RD, RT, RA or RL line before the next RN or the end \
+                     of the header; every reference needs an RM (PubMed ID) or RD (DOI)",
+                    rn
+                ),
+            ));
+            continue;
+        }
+        let count = |t: &str| tags.iter().filter(|&&x| x == t).count();
+        if count("RM") == 0 && count("RD") == 0 {
+            d.push(warn(
+                "ref_block_incomplete",
+                format!(
+                    "reference {} has neither RM (PubMed ID) nor RD (DOI); at least one is required",
+                    rn
+                ),
+            ));
+        }
+        for t in ["RM", "RD"] {
+            let n = count(t);
+            if n > 1 {
+                d.push(err(
+                    "ref_block_duplicate",
+                    format!(
+                        "reference {} has {} {} lines; a reference takes one, so the others \
+                         probably belong under another RN",
+                        rn, n, t
+                    ),
+                ));
+            }
         }
     }
 }
@@ -2779,6 +2833,78 @@ s1          ACGT\n\
         );
         let diags = lint_record(&r, None);
         assert!(!has_check(&diags, "ref_block_order"), "{:?}", diags);
+    }
+
+    // The two forms `stk edit` produced before 0.6.13, when it moved every RD
+    // after the last reference.
+    #[test]
+    fn rds_moved_under_last_rn_is_duplicate() {
+        let r = make_record(
+            &[("AU","x"),
+              ("RN","[1]"),("RM","111"),
+              ("RN","[2]"),("RM","222"),("RD","10.1000/a"),("RD","10.1000/b")],
+            None,
+            &[],
+        );
+        let diags = lint_record(&r, None);
+        let dup: Vec<_> = diags.iter().filter(|d| d.check == "ref_block_duplicate").collect();
+        assert_eq!(dup.len(), 1, "{:?}", diags);
+        assert!(dup[0].message.contains("[2]") && dup[0].message.contains("2 RD"), "{:?}", dup);
+        assert!(dup[0].severity == Severity::Error);
+        assert!(!has_check(&diags, "ref_block_empty"), "{:?}", diags);
+    }
+
+    #[test]
+    fn adjacent_rn_lines_is_empty_block() {
+        let r = make_record(
+            &[("AU","x"),
+              ("RN","[1]"),
+              ("RN","[2]"),("RM","222"),("RD","10.1000/a"),("RD","10.1000/b")],
+            None,
+            &[],
+        );
+        let diags = lint_record(&r, None);
+        let empty: Vec<_> = diags.iter().filter(|d| d.check == "ref_block_empty").collect();
+        assert_eq!(empty.len(), 1, "{:?}", diags);
+        assert!(empty[0].message.contains("[1]"), "{:?}", empty);
+        assert!(has_check(&diags, "ref_block_duplicate"), "{:?}", diags);
+    }
+
+    #[test]
+    fn trailing_empty_rn_is_empty_block() {
+        let r = make_record(&[("AU","x"),("RN","[1]"),("RM","111"),("RN","[2]")], None, &[]);
+        let diags = lint_record(&r, None);
+        assert!(has_check(&diags, "ref_block_empty"), "{:?}", diags);
+    }
+
+    // The record-level check passed this: RM is present, just not under [2].
+    #[test]
+    fn block_with_only_rt_is_incomplete() {
+        let r = make_record(
+            &[("AU","x"),("RN","[1]"),("RM","111"),("RN","[2]"),("RT","a title")],
+            None,
+            &[],
+        );
+        let diags = lint_record(&r, None);
+        let inc: Vec<_> = diags.iter().filter(|d| d.check == "ref_block_incomplete").collect();
+        assert_eq!(inc.len(), 1, "{:?}", diags);
+        assert!(inc[0].message.contains("[2]") && inc[0].severity == Severity::Warn, "{:?}", inc);
+    }
+
+    #[test]
+    fn well_formed_ref_blocks_are_clean() {
+        let r = make_record(
+            &[("AU","x"),
+              ("RN","[1]"),("RM","111"),("RD","10.1000/a"),
+              ("RN","[2]"),("RD","10.1000/b"),
+              ("RN","[3]"),("RM","333")],
+            None,
+            &[],
+        );
+        let diags = lint_record(&r, None);
+        for c in ["ref_block_empty", "ref_block_duplicate", "ref_block_incomplete", "ref_block_order"] {
+            assert!(!has_check(&diags, c), "{}: {:?}", c, diags);
+        }
     }
 
     // ── #=GF FT ───────────────────────────────────────────────────────────────

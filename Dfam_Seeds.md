@@ -565,9 +565,17 @@ reference number in square brackets), followed by at least one of:
 | `RM` | PubMed ID                                   |
 | `RD` | DOI (bare, e.g. `10.1093/nar/gkl1049`, or as a `https://doi.org/` URL) |
 
-Every reference block must have `RN` followed by at least one of `RM` or `RD`.  `stk lint`
-will report an error if `RM`/`RD` is present without `RN`.  `stk edit --set` will
-automatically reorder fields into the correct sequence if they are supplied out of order.
+Every reference block must have `RN` followed by at least one of `RM` or `RD`, and at most
+one of each.  `stk lint` checks each block on its own: it reports an error if `RM`/`RD` is
+present without `RN`, if an `RN` has no lines of its own, or if one block has two `RM` or
+two `RD` lines.  `stk edit --set` will automatically reorder fields into the correct
+sequence if they are supplied out of order, keeping each `RM`/`RD` with its own `RN`.
+
+> **Note:** `stk edit` and `stk map-consensus` before 0.6.13 moved every `RD` line after
+> the last reference, so in a record with two or more references the DOIs ended up under
+> the wrong `RN`.  Files written by those versions should be linted with 0.6.13 or later
+> (`ref_block_empty`, `ref_block_duplicate`).  A record where a single DOI moved under
+> another reference's PubMed ID is not detectable from the file alone.
 
 By default `stk lint` makes live HTTP requests to verify that each PubMed ID and DOI
 actually resolves.  Pass `--no-network` to skip this.  bioRxiv/medRxiv version suffixes
@@ -719,7 +727,10 @@ Common issues flagged by `stk lint`:
 | `orcid_missing`        | INFO     | Count of records naming an author without an ORCID |
 | `au_format`            | ERROR    | `AU` token uses abbreviated/single-letter first name, `Last Initial` style, or duplicate ORCID |
 | `au_format`            | WARN     | `AU` token uses abbreviated initials with periods, commas, colons, or missing space |
-| `ref_block_incomplete` | ERROR    | `RM`/`RD` present without `RN`, or `RN` present without `RM`/`RD` |
+| `ref_block_incomplete` | ERROR    | `RM`/`RD` present without any `RN`             |
+| `ref_block_incomplete` | WARN     | A reference (`RN` up to the next `RN`) has neither `RM` nor `RD` |
+| `ref_block_empty`      | ERROR    | An `RN` with no `RM`/`RD`/`RT`/`RA`/`RL` line before the next `RN` |
+| `ref_block_duplicate`  | ERROR    | Two `RM` or two `RD` lines in one reference; one of them probably belongs to another `RN` |
 | `ref_block_order`      | ERROR    | `RM`/`RD` appears before its `RN` line         |
 | `citation_fields_unused` | WARN   | `RT`/`RA`/`RL` present but not imported by Dfam |
 | `pmid_unknown`         | ERROR    | PubMed ID not found at pubmed.ncbi.nlm.nih.gov (network check) |

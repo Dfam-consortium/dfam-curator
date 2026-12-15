@@ -3,6 +3,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## 0.6.13 - 2026-12-14
+### Fixed
+- stk edit and stk map-consensus moved every `#=GF RD` line after the last
+  reference block, so in a record with two or more references each DOI ended
+  up under the wrong `RN` (or left `RN [1]` empty). RD now stays with its
+  own RN. This affected any edit, not only --update-consensus. Reported by
+  the Repbase seed pipeline
+### Added
+- stk lint checks each reference block on its own: `ref_block_empty`
+  (ERROR, an RN with no lines before the next RN), `ref_block_duplicate`
+  (ERROR, two RM or two RD lines in one block). `ref_block_incomplete`
+  (WARN) now names the reference that lacks both RM and RD, where it used to
+  pass any record with an RM or RD somewhere
+
 ## 0.6.12 - 2026-12-14
 ### Changed
 - Bumped to dfam-lib 0.3.0 (rmblast-lib 3.2.0) and RepeatAfterMe

@@ -22,11 +22,14 @@ pub enum Op {
     Sub { tag: String, pattern: Regex, replacement: String, all: bool },
 }
 
-const REF_TAGS: &[&str] = &["RN", "RM", "RT", "RA", "RL"];
-const REF_WITHIN_GROUP_ORDER: &[&str] = &["RN", "RM", "RT", "RA", "RL"];
+// RD must be listed in both: a reference tag missing from REF_TAGS is left
+// where it was while the rest of the block is moved, which puts it under the
+// wrong RN (every DOI ended up after the last reference before 0.6.13).
+const REF_TAGS: &[&str] = &["RN", "RM", "RD", "RT", "RA", "RL"];
+const REF_WITHIN_GROUP_ORDER: &[&str] = &["RN", "RM", "RD", "RT", "RA", "RL"];
 
 /// Reorder reference block fields in `gf` so that each `RN` precedes its
-/// associated `RM`/`RT`/`RA`/`RL` lines.  Non-reference fields are untouched.
+/// associated `RM`/`RD`/`RT`/`RA`/`RL` lines.  Non-reference fields are untouched.
 /// Fields are re-inserted at the position of the first reference field found.
 fn normalize_ref_blocks(gf: &mut Vec<(String, String)>) {
     let positions: Vec<usize> = (0..gf.len())
@@ -38,7 +41,7 @@ fn normalize_ref_blocks(gf: &mut Vec<(String, String)>) {
     }
 
     // Group ref fields: accumulate into a group; start a new group each time
-    // a second (or later) RN is seen.  Orphaned RM/RT/RA/RL before the first
+    // a second (or later) RN is seen.  Orphaned RM/RD/RT/RA/RL before the first
     // RN are collected into the same group as that RN and sorted to follow it.
     let ref_fields: Vec<(String, String)> = positions.iter().map(|&i| gf[i].clone()).collect();
 
@@ -334,5 +337,71 @@ mod tests {
         assert_eq!(tags, ["RN", "RM", "RN", "RM"]);
         let vals: Vec<&str> = r.gf.iter().map(|(_, v)| v.as_str()).collect();
         assert_eq!(vals, ["[1]", "111", "[2]", "222"]);
+    }
+
+    fn pairs(r: &RawDfamRecord) -> Vec<(&str, &str)> {
+        r.gf.iter().map(|(t, v)| (t.as_str(), v.as_str())).collect()
+    }
+
+    // Each DOI must stay under its own RN.  Before RD was a reference tag, the
+    // RN/RM lines were regrouped and both RDs ended up under [2].
+    #[test]
+    fn rd_stays_with_its_reference() {
+        let refs = [
+            ("RN", "[1]"), ("RM", "111"), ("RD", "10.1/a"),
+            ("RN", "[2]"), ("RM", "222"), ("RD", "10.2/b"),
+        ];
+        let mut gf_in = vec![("ID", "test1")];
+        gf_in.extend_from_slice(&refs);
+        gf_in.push(("SQ", "2"));
+        let mut r = make(&gf_in);
+        apply_ops(&mut r, &[]);
+        assert_eq!(pairs(&r), gf_in);
+    }
+
+    // A reference with a DOI and no PubMed ID: its RN must not be left empty
+    // next to the following RN.
+    #[test]
+    fn rd_only_reference_is_not_emptied() {
+        let gf_in = [
+            ("ID", "test1"),
+            ("RN", "[1]"), ("RD", "10.1/a"),
+            ("RN", "[2]"), ("RM", "222"), ("RD", "10.2/b"),
+            ("SQ", "2"),
+        ];
+        let mut r = make(&gf_in);
+        apply_ops(&mut r, &[]);
+        assert_eq!(pairs(&r), gf_in);
+    }
+
+    // Every op runs the regrouping, so an edit to an unrelated tag must leave
+    // the reference blocks exactly as they were.
+    #[test]
+    fn unrelated_set_leaves_reference_blocks_intact() {
+        let mut r = make(&[
+            ("ID", "test1"), ("AU", "Old Author"),
+            ("RN", "[1]"), ("RM", "111"), ("RD", "10.1/a"), ("RT", "t1"),
+            ("RN", "[2]"), ("RD", "10.2/b"), ("RA", "a2"),
+            ("CC", "comment"),
+        ]);
+        apply_ops(&mut r, &[Op::Set { tag: "AU".into(), value: "New Author".into() }]);
+        assert_eq!(pairs(&r), [
+            ("ID", "test1"), ("AU", "New Author"),
+            ("RN", "[1]"), ("RM", "111"), ("RD", "10.1/a"), ("RT", "t1"),
+            ("RN", "[2]"), ("RD", "10.2/b"), ("RA", "a2"),
+            ("CC", "comment"),
+        ]);
+    }
+
+    // An RD supplied before its RN (e.g. `--set RD ... --set RN ...`) is moved
+    // after the RN, as RM already was.
+    #[test]
+    fn set_rd_then_rn_reorders_to_rn_first() {
+        let mut r = make(&[("AU", "Smith J")]);
+        apply_ops(&mut r, &[
+            Op::Set { tag: "RD".into(), value: "10.1/a".into() },
+            Op::Set { tag: "RN".into(), value: "[1]".into() },
+        ]);
+        assert_eq!(pairs(&r), [("AU", "Smith J"), ("RN", "[1]"), ("RD", "10.1/a")]);
     }
 }
